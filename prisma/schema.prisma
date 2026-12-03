@@ -1,0 +1,233 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 1. Users (COACH | ORGANIZER)
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String
+  role         String   // "COACH" | "ORGANIZER"
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  teams               Team[]
+  organizedTournaments Tournament[]
+  submittedLineups    Lineup[]
+  favorites           UserFavorite[]
+
+  @@index([role])
+  @@index([name])
+  @@map("Users")
+}
+
+// 2. Teams
+model Team {
+  id                 String   @id @default(cuid())
+  name               String   @unique
+  shortName          String   @map("short_name")
+  primaryColor       String   @default("#FACC15") @map("primary_color")
+  logoUrl            String?  @map("logo_url")
+  startingLineupSize Int      @map("starting_lineup_size") // 5 | 7 | 11 (does NOT limit total roster size)
+  coachId            String   @map("coach_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  coach               User             @relation(fields: [coachId], references: [id], onDelete: Cascade)
+  players             Player[]
+  tournamentEntries   TournamentTeam[]
+  homeMatches         Match[]          @relation("HomeTeam")
+  awayMatches         Match[]          @relation("AwayTeam")
+  wonMatches          Match[]          @relation("WinnerTeam")
+  championTournaments Tournament[]     @relation("ChampionTeam")
+  lineups             Lineup[]
+  favoritedBy         UserFavorite[]
+
+  @@index([name])
+  @@index([coachId])
+  @@index([startingLineupSize])
+  @@map("Teams")
+}
+
+// 3. Players
+model Player {
+  id          String   @id @default(cuid())
+  name        String
+  age         Int
+  position    String   // "Portero" | "Defensa" | "Mediocampista" | "Delantero"
+  shirtNumber Int?     @map("shirt_number")
+  photoUrl    String?  @map("photo_url")
+  teamId      String   @map("team_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  team        Team              @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  matchStats  PlayerMatchStat[]
+  favoritedBy UserFavorite[]
+
+  @@index([name])
+  @@index([teamId])
+  @@index([position])
+  @@map("Players")
+}
+
+// 4. Tournaments
+model Tournament {
+  id             String   @id @default(cuid())
+  name           String
+  description    String?
+  format         String   // "LEAGUE" | "KNOCKOUT"
+  pitchFormat    Int      @map("pitch_format") // 5 | 7 | 11
+  bracketSize    Int?     @map("bracket_size") // 16 | 32 | 64 (for KNOCKOUT)
+  isTwoLegged    Boolean  @default(false) @map("is_two_legged") // ida y vuelta (for KNOCKOUT)
+  durationDays   Int      @map("duration_days") // Editable at any time
+  startDate      DateTime @map("start_date")
+  endDate        DateTime @map("end_date")
+  status         String   @default("UPCOMING") // "UPCOMING" | "ACTIVE" | "COMPLETED"
+  organizerId    String   @map("organizer_id")
+  championTeamId String?  @map("champion_team_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organizer    User             @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+  championTeam Team?            @relation("ChampionTeam", fields: [championTeamId], references: [id], onDelete: SetNull)
+  teams        TournamentTeam[]
+  matches      Match[]
+  favoritedBy  UserFavorite[]
+
+  @@index([name])
+  @@index([format])
+  @@index([status])
+  @@index([organizerId])
+  @@map("Tournaments")
+}
+
+// 5. TournamentTeams (join table)
+model TournamentTeam {
+  id           String   @id @default(cuid())
+  tournamentId String   @map("tournament_id")
+  teamId       String   @map("team_id")
+  seed         Int?
+  joinedAt     DateTime @default(now()) @map("joined_at")
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  team       Team       @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([tournamentId, teamId])
+  @@index([tournamentId])
+  @@index([teamId])
+  @@map("TournamentTeams")
+}
+
+// 6. Matches
+model Match {
+  id                 String    @id @default(cuid())
+  tournamentId       String    @map("tournament_id")
+  homeTeamId         String?   @map("home_team_id")
+  awayTeamId         String?   @map("away_team_id")
+  winnerTeamId       String?   @map("winner_team_id")
+  matchday           Int       @default(1) // Fecha / jornada (LEAGUE) or round number (KNOCKOUT)
+  roundName          String?   @map("round_name") // e.g. "Jornada 1", "Octavos de Final", "Final"
+  bracketSlot        Int?      @map("bracket_slot")
+  nextMatchId        String?   @map("next_match_id")
+  nextMatchSlot      String?   @map("next_match_slot") // "HOME" | "AWAY"
+  scheduledAt        DateTime? @map("scheduled_at")
+  status             String    @default("SCHEDULED") // "SCHEDULED" | "LEG1_COMPLETED" | "COMPLETED"
+  homeScore          Int?      @map("home_score") // Leg 1 home goals (or single match home goals)
+  awayScore          Int?      @map("away_score") // Leg 1 away goals (or single match away goals)
+  leg2HomeScore      Int?      @map("leg2_home_score") // Leg 2: awayTeam hosts homeTeam
+  leg2AwayScore      Int?      @map("leg2_away_score") // Leg 2: homeTeam away goals
+  decidedByPenalties Boolean   @default(false) @map("decided_by_penalties")
+  homePenalties      Int?      @map("home_penalties")
+  awayPenalties      Int?      @map("away_penalties")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  tournament Tournament        @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  homeTeam   Team?             @relation("HomeTeam", fields: [homeTeamId], references: [id], onDelete: SetNull)
+  awayTeam   Team?             @relation("AwayTeam", fields: [awayTeamId], references: [id], onDelete: SetNull)
+  winnerTeam Team?             @relation("WinnerTeam", fields: [winnerTeamId], references: [id], onDelete: SetNull)
+  nextMatch  Match?            @relation("BracketProgression", fields: [nextMatchId], references: [id], onDelete: SetNull)
+  prevMatches Match[]          @relation("BracketProgression")
+  playerStats PlayerMatchStat[]
+  lineups     Lineup[]
+
+  @@index([tournamentId, matchday])
+  @@index([homeTeamId])
+  @@index([awayTeamId])
+  @@index([status])
+  @@map("Matches")
+}
+
+// 7. PlayerMatchStats
+model PlayerMatchStat {
+  id          String   @id @default(cuid())
+  matchId     String   @map("match_id")
+  playerId    String   @map("player_id")
+  goals       Int      @default(0)
+  assists     Int      @default(0)
+  fouls       Int      @default(0)
+  offsides    Int      @default(0)
+  yellowCards Int      @default(0) @map("yellow_cards")
+  redCards    Int      @default(0) @map("red_cards")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  match  Match  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  player Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, playerId])
+  @@index([playerId])
+  @@index([matchId])
+  @@map("PlayerMatchStats")
+}
+
+// 8. Lineups
+model Lineup {
+  id            String   @id @default(cuid())
+  matchId       String   @map("match_id")
+  teamId        String   @map("team_id")
+  submittedById String   @map("submitted_by_id")
+  formation     String?
+  // JSON array of { playerId, role: "STARTER" | "BENCH", x: number, y: number }
+  positionsJson String   @map("positions_json")
+  submittedAt   DateTime @default(now()) @map("submitted_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  match       Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  team        Team  @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  submittedBy User  @relation(fields: [submittedById], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, teamId])
+  @@index([matchId])
+  @@index([teamId])
+  @@map("Lineups")
+}
+
+// 9. UserFavorites
+model UserFavorite {
+  id           String   @id @default(cuid())
+  userId       String   @map("user_id")
+  entityType   String   @map("entity_type") // "TEAM" | "PLAYER" | "TOURNAMENT"
+  teamId       String?  @map("team_id")
+  playerId     String?  @map("player_id")
+  tournamentId String?  @map("tournament_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team       Team?       @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  player     Player?     @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  tournament Tournament? @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, teamId])
+  @@unique([userId, playerId])
+  @@unique([userId, tournamentId])
+  @@index([userId, entityType])
+  @@map("UserFavorites")
+}
